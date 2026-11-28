@@ -74,6 +74,7 @@ type options struct {
 
 // Env is what the command reads from outside its flags, so tests can stand in for it.
 type Env struct {
+	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Now            func() time.Time
 	Getenv         func(string) string
@@ -82,7 +83,7 @@ type Env struct {
 
 // System is the real environment.
 func System() Env {
-	return Env{Stdout: os.Stdout, Stderr: os.Stderr, Now: time.Now, Getenv: os.Getenv, Environ: os.Environ}
+	return Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Now: time.Now, Getenv: os.Getenv, Environ: os.Environ}
 }
 
 // New builds the root command.

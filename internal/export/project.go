@@ -24,6 +24,8 @@ type jsonProject struct {
 	Minutes        int        `json:"minutes"`
 	MeetingMinutes int        `json:"meeting_minutes"`
 	Work           []jsonWork `json:"work"`
+	Reflection     string     `json:"reflection,omitempty"`
+	Reflected      string     `json:"reflected,omitempty"`
 }
 
 func projectJSON(p project.Project) jsonProject {
@@ -40,11 +42,16 @@ func projectJSON(p project.Project) jsonProject {
 }
 
 // Projects writes every project, the latest worked on first, with its work, in
-// minutes and dates as YYYY-MM-DD.
-func Projects(w io.Writer, projects []project.Project) error {
+// minutes and dates as YYYY-MM-DD, and where its reflection is kept and when it
+// was last written, if it has one.
+func Projects(w io.Writer, projects []project.Project, written map[string]time.Time, store project.Store) error {
 	out := make([]jsonProject, 0, len(projects))
 	for _, p := range projects {
-		out = append(out, projectJSON(p))
+		j := projectJSON(p)
+		if at, ok := written[p.Name]; ok {
+			j.Reflection, j.Reflected = store.Path(p.Name), at.Format(time.RFC3339)
+		}
+		out = append(out, j)
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

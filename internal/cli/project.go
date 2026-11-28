@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
@@ -21,12 +22,13 @@ func projectCommand(env Env, opts *options) *cobra.Command {
 		Use:   "project",
 		Short: "Every project across all the records",
 		Long: `Every project across all the records, which is every session but External:
-when it was first and last worked on, on how many days, and for how long.
+when it was first and last worked on, on how many days, and for how long, and
+a reflection on each, written by hand, on what was done in it and how it went.
 Without a subcommand, it lists them.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error { return listProjects(env, *opts) },
 	}
-	cmd.AddCommand(projectListCommand(env, opts))
+	cmd.AddCommand(projectListCommand(env, opts), projectReflectCommand(env, opts))
 	return cmd
 }
 
@@ -35,7 +37,9 @@ func projectListCommand(env Env, opts *options) *cobra.Command {
 		Use:   "list",
 		Short: "List every project, with when it was first and last worked on",
 		Long: `Lists every project, the latest worked on first, with the first and last day
-it was worked on, how many days it was worked on, and the time counted.`,
+it was worked on, how many days it was worked on, the time counted, and when
+its reflection was last written. A project with a reflection but no records,
+such as one whose records were moved, is listed after the rest.`,
 		Example: `timesheet project list
 timesheet project list -f json`,
 		Args: usageArgs(cobra.NoArgs),
@@ -45,16 +49,21 @@ timesheet project list -f json`,
 	return cmd
 }
 
-// projects gathers every project from every record kept.
-func projects(env Env, dir string) ([]project.Project, error) {
+// projects gathers every project from every record kept, and every one with a
+// reflection, with when each reflection was last written.
+func projects(env Env, dir string) ([]project.Project, map[string]time.Time, error) {
 	loaded, err := record.All(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if loaded.Skipped > 0 {
 		fmt.Fprintf(env.Stderr, "timesheet: skipped %d unreadable record(s) in %s\n", loaded.Skipped, dir)
 	}
-	return project.Gather(sheet.Build(loaded.Records)), nil
+	written, err := project.StoreBeside(dir).Written()
+	if err != nil {
+		return nil, nil, err
+	}
+	return project.WithReflections(project.Gather(sheet.Build(loaded.Records)), written), written, nil
 }
 
 func listProjects(env Env, opts options) error {
@@ -63,14 +72,14 @@ func listProjects(env Env, opts options) error {
 		return err
 	}
 	dir := opts.records()
-	list, err := projects(env, dir)
+	list, written, err := projects(env, dir)
 	if err != nil {
 		return err
 	}
 
 	switch strings.ToLower(opts.format) {
 	case "json":
-		return export.Projects(env.Stdout, list)
+		return export.Projects(env.Stdout, list, written, project.StoreBeside(dir))
 	case "text":
 		if len(list) == 0 {
 			_, err := fmt.Fprintf(env.Stdout, "No projects recorded in %s.\n", dir)
@@ -78,7 +87,7 @@ func listProjects(env Env, opts options) error {
 		}
 		theme := render.NewTheme(profile > colorprofile.ASCII, sessionsOf(list))
 		out := &colorprofile.Writer{Forward: env.Stdout, Profile: profile}
-		_, err := io.WriteString(out, render.Projects(theme, list)+"\n")
+		_, err := io.WriteString(out, render.Projects(theme, list, written)+"\n")
 		return err
 	}
 	return usagef("--format takes text or json, not %q", opts.format)
