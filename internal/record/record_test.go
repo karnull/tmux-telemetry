@@ -126,3 +126,33 @@ func TestLoadAcrossWeekYearsAndMonths(t *testing.T) {
 		t.Errorf("got %q, want %q", strings.Join(contexts, " "), want)
 	}
 }
+
+func TestAllReadsEveryRecordFileAndNothingElse(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("timestamp,event,session,context\n"+body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("2024-03.csv", "2024-03-04T09:00:00+11:00,focus,A,march\n")
+	write("2025.csv", "2025-06-02T09:00:00+10:00,focus,A,june\n")
+	write("week.csv", "2026-11-17T09:00:00+11:00,focus,C,this week\n")
+	write(".rolling.4242.csv", "2026-11-16T09:00:00+11:00,focus,C,monday\n")
+	write("november.csv", "2026-11-18T09:00:00+11:00,focus,D,an export\n")
+
+	got, err := All(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contexts []string
+	for _, rec := range got.Records {
+		contexts = append(contexts, rec.Context)
+	}
+	if want := "march june monday this week"; strings.Join(contexts, " ") != want {
+		t.Errorf("got %q, want %q", strings.Join(contexts, " "), want)
+	}
+
+	if got, err := All(filepath.Join(dir, "missing")); err != nil || len(got.Records) != 0 {
+		t.Errorf("a missing folder gave %v, %v; want nothing, and no error", got, err)
+	}
+}
