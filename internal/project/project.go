@@ -18,6 +18,12 @@ type Work struct {
 	First, Last record.Date
 }
 
+// Month is the time a project had in one calendar month.
+type Month struct {
+	Start record.Date
+	Time  time.Duration
+}
+
 // Project is a session as the whole of the records sees it: when it was first
 // and last worked on, on how many days, for how long, and on what.
 type Project struct {
@@ -27,6 +33,7 @@ type Project struct {
 	Time        time.Duration
 	Meetings    time.Duration
 	Work        []Work
+	Months      []Month
 }
 
 // Recorded says whether the records hold any time for the project, which one
@@ -65,6 +72,11 @@ func Gather(days []sheet.Day) []Project {
 			}
 			p.Last = d.Date
 			p.Time += e.Duration()
+			month := time.Date(d.Date.Year(), d.Date.Month(), 1, 0, 0, 0, 0, time.UTC)
+			if n := len(p.Months); n == 0 || !p.Months[n-1].Start.Equal(month) {
+				p.Months = append(p.Months, Month{Start: month})
+			}
+			p.Months[len(p.Months)-1].Time += e.Duration()
 			if e.Context == sheet.Meeting {
 				p.Meetings += e.Duration()
 			}

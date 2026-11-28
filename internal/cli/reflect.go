@@ -69,17 +69,9 @@ func reflectOn(env Env, opts options, args []string) error {
 		return fmt.Errorf("no projects recorded in %s", dir)
 	}
 
-	var p project.Project
-	if len(args) == 1 {
-		var ok bool
-		if p, ok = project.Find(list, args[0]); !ok {
-			return usagef("no project is called %q; timesheet project list shows every one", args[0])
-		}
-	} else {
-		var chosen bool
-		if p, chosen, err = choose(env, list); err != nil || !chosen {
-			return err
-		}
+	p, chosen, err := pick(env, list, args, "Reflect on which project? ")
+	if err != nil || !chosen {
+		return err
 	}
 
 	store := project.StoreBeside(dir)
@@ -109,15 +101,27 @@ func reflectOn(env Env, opts options, args []string) error {
 	return err
 }
 
+// pick is the project named, or asks which when none is.
+func pick(env Env, list []project.Project, args []string, question string) (project.Project, bool, error) {
+	if len(args) == 0 {
+		return choose(env, list, question)
+	}
+	p, ok := project.Find(list, args[0])
+	if !ok {
+		return p, false, usagef("no project is called %q; timesheet project list shows every one", args[0])
+	}
+	return p, true, nil
+}
+
 // choose lists the projects, numbered, and asks for one by its number or name,
 // until it gets one. Nothing typed, or the end of the input, chooses none.
-func choose(env Env, list []project.Project) (project.Project, bool, error) {
+func choose(env Env, list []project.Project, question string) (project.Project, bool, error) {
 	for i, p := range list {
 		fmt.Fprintf(env.Stdout, "%*d. %s\n", len(strconv.Itoa(len(list))), i+1, p.Name)
 	}
 	in := bufio.NewScanner(env.Stdin)
 	for {
-		fmt.Fprint(env.Stdout, "\nReflect on which project? ")
+		fmt.Fprint(env.Stdout, "\n"+question)
 		if !in.Scan() {
 			fmt.Fprintln(env.Stdout)
 			return project.Project{}, false, in.Err()

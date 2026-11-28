@@ -57,6 +57,10 @@ func TestGather(t *testing.T) {
 		t.Errorf("orchard's longest work is %+v", w)
 	}
 
+	if len(orchard.Months) != 1 || orchard.Months[0].Time != orchard.Time {
+		t.Errorf("orchard's months are %+v", orchard.Months)
+	}
+
 	// each day ends at its last record, so the hour to midnight isn't counted, but the day after is one of its own
 	if !lighthouse.Last.Equal(date(5)) || lighthouse.Days != 2 || lighthouse.Time != 13*time.Hour+45*time.Minute {
 		t.Errorf("lighthouse ran to %v on %d day(s) for %v", lighthouse.Last, lighthouse.Days, lighthouse.Time)
@@ -70,5 +74,17 @@ func TestFind(t *testing.T) {
 		if ok != (want != "") || p.Name != want {
 			t.Errorf("%s found %q, %v; want %q", name, p.Name, ok, want)
 		}
+	}
+}
+
+func TestMonthsLeaveOutTheMonthsBetween(t *testing.T) {
+	p := Gather(days(t, `timestamp,event,session,context
+2026-01-30T09:00:00+11:00,focus,orchard,a
+2026-01-30T10:00:00+11:00,focus,orchard,a
+2026-04-01T09:00:00+11:00,focus,orchard,b
+2026-04-01T09:30:00+11:00,focus,orchard,b
+`))[0]
+	if len(p.Months) != 2 || p.Months[0].Time != time.Hour || p.Months[1].Start.Month() != time.April || p.Months[1].Time != 30*time.Minute {
+		t.Errorf("got %+v", p.Months)
 	}
 }

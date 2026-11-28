@@ -7,6 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/karnull/tmux-telemetry/internal/project"
 	"github.com/karnull/tmux-telemetry/internal/sheet"
 )
 
@@ -165,5 +166,21 @@ func TestHighlightMarksOnlyTheSelection(t *testing.T) {
 	got := Highlight(theme, day, sheet.Selection{Session: "B"}, Span{From: 9 * time.Hour, To: 11 * time.Hour}, 2)
 	if got != "─"+theme.Glyph("B") {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestProjectMonthsIncludeTheOnesWithout(t *testing.T) {
+	month := func(m time.Month) time.Time { return time.Date(2026, m, 1, 0, 0, 0, 0, time.UTC) }
+	p := project.Project{Name: "orchard", First: month(1), Last: month(3).AddDate(0, 0, 4), Days: 2, Time: 3 * time.Hour,
+		Work:   []project.Work{{Name: "feature/pruning", Time: 3 * time.Hour, First: month(1), Last: month(3)}},
+		Months: []project.Month{{Start: month(1), Time: time.Hour}, {Start: month(3), Time: 2 * time.Hour}}}
+	out := Project(NewTheme(false, nil), p, "", "")
+	for _, want := range []string{"Jan 2026 | 1:00", "Feb 2026 | 0:00", "Mar 2026 | 2:00", "feature/pruning | 3:00"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if got := Project(NewTheme(false, nil), project.Project{Name: "my orchard"}, "", ""); !strings.Contains(got, "reflect 'my orchard' writes one") {
+		t.Errorf("a name with a space should be quoted:\n%s", got)
 	}
 }

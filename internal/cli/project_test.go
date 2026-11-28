@@ -52,3 +52,30 @@ func TestProjectListWithNothingRecorded(t *testing.T) {
 		t.Errorf("an operand: want a usage error, got %v", err)
 	}
 }
+
+func TestProjectShow(t *testing.T) {
+	dir := recordsDir(t)
+	out, _, err := executeIn(t, dir, "", nil, "project", "show", "roblox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Roblox", "10/11/2026 to 10/11/2026, on 1 of 1 day(s), 3:50 counted", "release-1.0", "100%", "timesheet project reflect Roblox writes one"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Minecraft") || strings.Contains(out, "Month") {
+		t.Errorf("only Roblox should show, and a single month needs no table:\n%s", out)
+	}
+
+	executeIn(t, dir, "", editor(t, prepend), "project", "reflect", "Minecraft")
+	out, _, err = executeIn(t, dir, "1\n", nil, "project", "show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"1. Minecraft", "Show which project?", "chore/get-started", "Reflection, from", "- shipped 1.0\n# Minecraft"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+}

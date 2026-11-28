@@ -28,7 +28,7 @@ Without a subcommand, it lists them.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error { return listProjects(env, *opts) },
 	}
-	cmd.AddCommand(projectListCommand(env, opts), projectReflectCommand(env, opts))
+	cmd.AddCommand(projectListCommand(env, opts), projectShowCommand(env, opts), projectReflectCommand(env, opts))
 	return cmd
 }
 
@@ -47,6 +47,54 @@ timesheet project list -f json`,
 	}
 	cmd.Flags().StringVarP(&opts.format, "format", "f", "text", "output as text or json")
 	return cmd
+}
+
+func projectShowCommand(env Env, opts *options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "show [project]",
+		Short: "Show what the records say about a project, and its reflection",
+		Long: `Shows a project as the whole of the records sees it: when it was worked on, for
+how long, the time on each branch, folder and label in it, and the time in each
+month from the first to the last, followed by its reflection.
+
+Without a project, it lists every one, numbered, and asks which.`,
+		Example: `timesheet project show Minecraft
+timesheet project show`,
+		Args:              usageArgs(cobra.MaximumNArgs(1)),
+		ValidArgsFunction: completeProjects(env, opts),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return showProject(env, *opts, args)
+		},
+	}
+}
+
+func showProject(env Env, opts options, args []string) error {
+	profile, err := opts.profile(env)
+	if err != nil {
+		return err
+	}
+	dir := opts.records()
+	list, _, err := projects(env, dir)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return fmt.Errorf("no projects recorded in %s", dir)
+	}
+	p, chosen, err := pick(env, list, args, "Show which project? ")
+	if err != nil || !chosen {
+		return err
+	}
+	store := project.StoreBeside(dir)
+	reflection, err := store.Read(p.Name)
+	if err != nil {
+		return err
+	}
+
+	theme := render.NewTheme(profile > colorprofile.ASCII, sessionsOf(list))
+	out := &colorprofile.Writer{Forward: env.Stdout, Profile: profile}
+	_, err = io.WriteString(out, render.Project(theme, p, reflection, store.Path(p.Name)))
+	return err
 }
 
 // projects gathers every project from every record kept, and every one with a
