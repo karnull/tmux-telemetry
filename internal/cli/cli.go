@@ -74,6 +74,7 @@ type options struct {
 
 // Env is what the command reads from outside its flags, so tests can stand in for it.
 type Env struct {
+	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Now            func() time.Time
 	Getenv         func(string) string
@@ -82,7 +83,7 @@ type Env struct {
 
 // System is the real environment.
 func System() Env {
-	return Env{Stdout: os.Stdout, Stderr: os.Stderr, Now: time.Now, Getenv: os.Getenv, Environ: os.Environ}
+	return Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Now: time.Now, Getenv: os.Getenv, Environ: os.Environ}
 }
 
 // New builds the root command.
@@ -169,16 +170,20 @@ timesheet -pm -f csv > november.csv`,
 	unit(&opts.year, "year", "y", "a year, such as "+period.YearForms)
 	f.StringVarP(&opts.since, "since", "s", "", "first day of a range, in any form --day takes")
 	f.StringVarP(&opts.until, "until", "u", "", "last day of a range, in any form --day takes (default today)")
-	f.StringVar(&opts.dir, "dir", "", "where the records are (default $TELEMETRY_DIR, or $XDG_STATE_HOME/telemetry)")
 	f.StringVarP(&opts.format, "format", "f", "text", "output as text, json or csv")
-	f.StringVar(&opts.color, "colour", "auto", "colour the output: auto, always or never ($NO_COLOR is honoured)")
-	f.StringVar(&opts.color, "color", "auto", "same as --colour")
-	_ = f.MarkHidden("color")
+	// the subcommands read the same records, in the same colours
+	shared := cmd.PersistentFlags()
+	shared.SortFlags = false
+	shared.StringVar(&opts.dir, "dir", "", "where the records are (default $TELEMETRY_DIR, or $XDG_STATE_HOME/telemetry)")
+	shared.StringVar(&opts.color, "colour", "auto", "colour the output: auto, always or never ($NO_COLOR is honoured)")
+	shared.StringVar(&opts.color, "color", "auto", "same as --colour")
+	_ = shared.MarkHidden("color")
 	f.StringVar(&opts.session, "session", "", "only this session, or afk or lunch, with every stretch spent on it")
 	f.StringVar(&opts.work, "work", "", "only this branch, folder or label, with every stretch spent on it")
 	f.BoolVarP(&opts.timetable, "timetable", "t", false, "add each day's timetable to the text report")
 	f.BoolVarP(&opts.interactive, "interactive", "i", false, "browse the report in the terminal")
 
+	cmd.AddCommand(projectCommand(env, &opts))
 	return cmd
 }
 
@@ -318,10 +323,7 @@ func run(cmd *cobra.Command, env Env, opts options) error {
 	if err != nil {
 		return err
 	}
-	dir := opts.dir
-	if dir == "" {
-		dir = record.Dir()
-	}
+	dir := opts.records()
 
 	if opts.interactive {
 		if opts.format != "text" {
@@ -368,6 +370,14 @@ func run(cmd *cobra.Command, env Env, opts options) error {
 		return err
 	}
 	return usagef("--format takes text, json or csv, not %q", opts.format)
+}
+
+// records is the folder --dir names, or the plugin's own.
+func (o options) records() string {
+	if o.dir != "" {
+		return o.dir
+	}
+	return record.Dir()
 }
 
 // selection is the work --session and --work narrow the report to, if either is set.

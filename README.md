@@ -59,6 +59,8 @@ later from `timesheet -i`, which takes the same answers.
 `timesheet`, built from this repository, turns the records into a report: the
 time spent on each session and branch, a pie chart of the sessions beside the
 average day, a timeline of every day, and an interactive view to browse it all.
+It also keeps a reflection on each project, written by hand, on what was done in
+it and how it went.
 
 [![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/karshosphere/template-go)
 
@@ -104,7 +106,8 @@ build it with `make build`, which needs Go 1.26 or later.
 | `@telemetry-afk-key`      | `\`                       | prefix key that starts AFK, until any key is pressed                |
 | `@telemetry-lunch-key`    | `\|`                      | prefix key that starts lunch, until any key is pressed              |
 
-The records go to `$XDG_STATE_HOME/telemetry`, or to `$TELEMETRY_DIR` when set.
+The records go to `$XDG_STATE_HOME/telemetry`, or to `$TELEMETRY_DIR` when set,
+and the reflections to `projects/` in the same folder.
 
 
 ## Records
@@ -175,7 +178,7 @@ reads as a month.
 | `-i`, `--interactive` | browse the report in the terminal                                |
 | `-f`, `--format`      | `text`, `json` for the whole report, `csv` for one row an entry  |
 | `--colour`            | `auto`, `always` or `never`; `NO_COLOR` is honoured              |
-| `--dir`               | where the records are                                            |
+| `--dir`               | where the records are, for `timesheet project` too               |
 
 Without colour, from `NO_COLOR`, a pipe or `--colour never`, sessions stand
 apart by glyph instead.
@@ -206,6 +209,43 @@ status 2, and any other failure with 1. `timesheet completion zsh` (or `bash`,
   faint question marks, but are left out of each session's total, the pie chart
   and every day's total. Each has its own total in the report's heading, and JSON
   and CSV mark them with `counted` false.
+
+### Projects
+
+`timesheet project` looks at each session as a project across every record kept,
+rather than a period, and keeps a reflection on each: what was really done in it,
+what went well, and what was learnt.
+
+```sh
+timesheet project list               # every project, the latest worked on first
+timesheet project show Minecraft     # its dates, time, work by branch and month, and reflection
+timesheet project reflect Minecraft  # write its reflection in $EDITOR
+timesheet project reflect            # list them numbered, and ask which
+```
+
+`list`, which `timesheet project` runs on its own, numbers the projects and shows
+the first and last day each was worked on, on how many days, the time counted,
+and when its reflection was last written. `-f json` gives the same with each
+project's work. External holds meetings that belong to no project, so it isn't
+listed.
+
+`reflect` opens the reflection in `$VISUAL` or `$EDITOR`, or `vi` without either,
+and saves it on quitting. A first reflection starts from a heading for each of
+what was done, what went well, what would be done differently and what was
+learnt, to keep or delete. Below a scissors line, the draft shows what the records
+say about the project: its dates, its time, and every branch, folder and label in
+it, with when each was first and last worked on, to write from. Nothing below the
+line is saved. Emptying the reflection, or quitting the editor with an error,
+leaves it as it was, and a draft the editor failed on is kept for its contents.
+
+Without a project, `reflect` and `show` list every one, numbered, and ask which,
+by its number or its name. Names are matched in any case, and complete in the
+shell.
+
+Reflections are Markdown, one file for each project, in `projects/` beside the
+records, such as `projects/Minecraft.md`, and can be read, kept in git or edited
+there directly. A project with a reflection but no records, such as one whose
+records were moved, is still listed.
 
 ### Interactive
 

@@ -23,13 +23,25 @@ const records = `timestamp,event,session,context
 
 func execute(t *testing.T, vars map[string]string, args ...string) (string, string, error) {
 	t.Helper()
+	return executeIn(t, recordsDir(t), "", vars, args...)
+}
+
+// recordsDir is a folder holding the test records.
+func recordsDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "2026-11.csv"), []byte(records), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
 
+// executeIn runs timesheet on the records in dir, with stdin as what's typed.
+func executeIn(t *testing.T, dir, stdin string, vars map[string]string, args ...string) (string, string, error) {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
 	cmd := New(Env{
+		Stdin:   strings.NewReader(stdin),
 		Stdout:  &stdout,
 		Stderr:  &stderr,
 		Now:     func() time.Time { return now },

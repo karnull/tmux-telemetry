@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -163,8 +164,37 @@ func files(dir string, first, last Date) []string {
 // order. A record can be read twice while a roll is under way, so a repeat of the
 // one before it at the same moment is left out, as it changes nothing.
 func Load(dir string, first, last Date) (Result, error) {
+	return read(files(dir, first, last), func(rec Record) bool {
+		day := DateOf(rec.Time)
+		return !day.Before(first) && !day.After(last)
+	})
+}
+
+// recordFile matches the names the plugin gives record files, and no others,
+// so an export saved beside them isn't read as records
+var recordFile = regexp.MustCompile(`^(week|\.rolling\..*|\d{4}|\d{4}-\d{2})\.csv$`)
+
+// All reads every record kept, in time order, as Load does for a period.
+func All(dir string) (Result, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Result{}, nil
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	var paths []string
+	for _, e := range entries {
+		if !e.IsDir() && recordFile.MatchString(e.Name()) {
+			paths = append(paths, filepath.Join(dir, e.Name()))
+		}
+	}
+	return read(paths, func(Record) bool { return true })
+}
+
+func read(paths []string, keep func(Record) bool) (Result, error) {
 	var result Result
-	for _, path := range files(dir, first, last) {
+	for _, path := range paths {
 		file, err := os.Open(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -180,7 +210,7 @@ func Load(dir string, first, last Date) (Result, error) {
 
 		result.Skipped += got.Skipped
 		for _, rec := range got.Records {
-			if day := DateOf(rec.Time); !day.Before(first) && !day.After(last) {
+			if keep(rec) {
 				result.Records = append(result.Records, rec)
 			}
 		}
