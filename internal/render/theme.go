@@ -16,8 +16,11 @@ type Theme struct {
 	order   []string
 }
 
-// the terminal's own ANSI colours, so reports follow its theme
-var ansi = []int{4, 2, 3, 5, 6, 1, 12, 10, 11, 13, 14, 9}
+// colours from the 256-colour palette, as orange, teal and maroon aren't among
+// the terminal's own 16, taking turns between reds, greens and blues so sessions
+// side by side stand apart: rose pink, green, blue, orange, teal, yellow, maroon,
+// lime, violet, coral, mint and sky blue
+var ansi = []int{211, 71, 69, 208, 37, 220, 124, 148, 141, 209, 79, 117}
 
 // glyphs tell sessions apart where colour isn't available
 var glyphs = []string{"█", "▓", "▒", "░", "▚", "#", "%", "*", "+", "=", "~", ":"}

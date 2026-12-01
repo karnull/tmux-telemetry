@@ -88,12 +88,14 @@ type Model struct {
 	fill *fill
 }
 
-// fill is the box asking where an unattended spell went
+// fill is the box asking where an unattended spell went, and then, for an
+// external meeting, what it was about, as the plugin's popup does
 type fill struct {
-	spell  string
-	at     time.Time
-	before sheet.Work
-	input  textinput.Model
+	spell    string
+	at       time.Time
+	before   sheet.Work
+	input    textinput.Model
+	external bool
 }
 
 // New starts on the configured period.
@@ -213,13 +215,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// unattendedPicked says whether the entry under the cursor in the days is an
+// unattended spell, which enter asks after rather than opening.
+func (m Model) unattendedPicked() bool {
+	d, ok := m.selectedDay()
+	return m.view == daysView && ok && m.entry < len(d.Entries) && d.Entries[m.entry].Break == sheet.UnattendedBreak
+}
+
 // startFill opens the box for the picked entry, when it is an unattended spell.
 // The answer goes to the session worked on just before it.
 func (m Model) startFill() (Model, tea.Cmd) {
-	d, ok := m.selectedDay()
-	if m.view != daysView || !ok || m.entry >= len(d.Entries) || d.Entries[m.entry].Break != sheet.UnattendedBreak {
+	if !m.unattendedPicked() {
 		return m, nil
 	}
+	d, _ := m.selectedDay()
 	e := d.Entries[m.entry]
 	var before sheet.Work
 	for i := m.entry - 1; i >= 0; i-- {
@@ -230,8 +239,8 @@ func (m Model) startFill() (Model, tea.Cmd) {
 	}
 	y, mo, dd := d.Date.Date()
 	input := textinput.New()
-	input.Placeholder = "a AFK, e external meeting, p project meeting, c carry on"
-	input.SetWidth(56)
+	input.Prompt = "> "
+	input.SetWidth(52)
 	f := &fill{
 		spell:  sheet.Clock(e.Start) + " - " + sheet.Clock(e.End),
 		at:     time.Date(y, mo, dd, 0, 0, 0, 0, time.Local).Add(e.Start + time.Second),
@@ -248,7 +257,21 @@ func (m Model) handleFill(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.fill = nil
 		return m, nil
 	case "enter":
-		rec, ok := record.Answer(m.fill.at, m.fill.before.Session, m.fill.before.Context, m.fill.input.Value())
+		where := strings.TrimSpace(m.fill.input.Value())
+		if !m.fill.external {
+			switch strings.ToLower(where) {
+			case "e", "external", "!meeting":
+				m.fill.external = true
+				m.fill.input.Reset()
+				m.fill.input.Placeholder = sheet.Meeting
+				return m, nil
+			}
+		} else if where != "" {
+			where = "e " + where
+		} else {
+			where = "e"
+		}
+		rec, ok := record.Answer(m.fill.at, m.fill.before.Session, m.fill.before.Context, where)
 		m.fill = nil
 		if !ok {
 			return m, nil
@@ -363,6 +386,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.entry++
 		m.clampEntry()
 	case key.Matches(msg, m.keys.Open):
+		if m.unattendedPicked() {
+			return m.startFill()
+		}
 		if w, ok := m.picked(); ok {
 			return m.openDetail(sheet.Select(w)), nil
 		}
@@ -779,22 +805,36 @@ func (m Model) timelineLayers() []*lipgloss.Layer {
 }
 
 func (m Model) fillLayer() *lipgloss.Layer {
-	where, carry := "it", ""
-	if m.fill.before.Session != "" {
-		where = m.fill.before.Session
-		carry = ", c carries on with " + sheet.Select(m.fill.before).Title()
+	var lines []string
+	if m.fill.external {
+		lines = []string{
+			bold("What was the external meeting about?"),
+			faint("enter alone leaves it as Meeting, esc leaves it UNATTENDED"),
+		}
+	} else {
+		where, project, carry := "Unnamed", "", ""
+		if m.fill.before.Session != "" {
+			where = m.fill.before.Session
+			project = faint("  " + where)
+			carry = faint("  " + sheet.Select(m.fill.before).Title())
+		}
+		lines = []string{
+			bold("Unattended " + m.fill.spell + ". Log activity:"),
+			"",
+			"[a] AFK",
+			"[e] External Meeting",
+			"[p] Project Meeting  " + project,
+			"[c] Continue Previous" + carry,
+			"",
+			faint("l for lunch, or anything else typed goes to " + where),
+			faint("esc leaves it UNATTENDED"),
+		}
 	}
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.ANSIColor(13)).
 		Padding(1, 2).
-		Render(strings.Join([]string{
-			bold("Where did " + m.fill.spell + " go?"),
-			faint("Work goes to " + where + carry),
-			faint("enter to keep it, esc to leave it UNATTENDED"),
-			"",
-			m.fill.input.View(),
-		}, "\n"))
+		Render(strings.Join(append(lines, "", m.fill.input.View()), "\n"))
 	return layer(box, max(0, (m.width-lipgloss.Width(box))/2), headerHeight+2, "fillbox").Z(zDetailLines + 1)
 }
 

@@ -184,3 +184,16 @@ func TestProjectMonthsIncludeTheOnesWithout(t *testing.T) {
 		t.Errorf("a name with a space should be quoted:\n%s", got)
 	}
 }
+
+func TestEverySessionColourIsItsOwn(t *testing.T) {
+	seen := map[int]bool{}
+	for _, c := range ansi {
+		if seen[c] || c < 16 || c > 255 {
+			t.Errorf("colour %d is repeated, or not one of the 256-colour palette's own", c)
+		}
+		seen[c] = true
+	}
+	if len(ansi) != len(glyphs) {
+		t.Errorf("%d colours for %d glyphs; each session should change both at once", len(ansi), len(glyphs))
+	}
+}

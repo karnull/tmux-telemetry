@@ -259,6 +259,35 @@ func TestUnattendedCanBeFilledInLater(t *testing.T) {
 		t.Errorf("carrying on should leave one stretch of main from 10:30, got %+v", d.Entries)
 	}
 
+	// enter asks too, with the plugin's four choices, and an external meeting asks what it was about
+	if err := os.Remove(filepath.Join(dir, "week.csv")); err != nil {
+		t.Fatal(err)
+	}
+	m = press(m, "r", "K", "K", "K", "K", "J", "enter")
+	if m.fill == nil || len(m.details) != 0 {
+		t.Fatal("enter on the unattended entry should ask where it went, not open it")
+	}
+	view := ansi.Strip(m.View().Content)
+	for _, want := range []string{"[a] AFK", "[e] External Meeting", "[p] Project Meeting    Minecraft", "[c] Continue Previous  Minecraft · main"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the box is missing %q:\n%s", want, view)
+		}
+	}
+	m = press(m, "e", "enter")
+	if m.fill == nil || !strings.Contains(ansi.Strip(m.View().Content), "What was the external meeting about?") {
+		t.Fatal("e should ask what the external meeting was about")
+	}
+	m = press(m, "s", "y", "n", "c", "enter")
+	d, _ = m.selectedDay()
+	if got := d.Entries[1]; got.Session != sheet.External || got.Context != "sync" {
+		t.Errorf("the spell should now be External's sync, got %+v", got)
+	}
+	m = press(m, "J", "J", "enter", "e", "enter", "enter")
+	d, _ = m.selectedDay()
+	if got := d.Entries[3]; got.Session != sheet.External || got.Context != sheet.Meeting {
+		t.Errorf("nothing typed about it should leave it as Meeting, got %+v", d.Entries)
+	}
+
 	// an entry that isn't unattended has nothing to fill in
 	m = press(m, "K", "e")
 	if m.fill != nil {

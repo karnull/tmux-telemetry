@@ -46,7 +46,7 @@ func newKeyMap() keyMap {
 		Down:      key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
 		EntryUp:   key.NewBinding(key.WithKeys("K", "shift+up"), key.WithHelp("K", "entry up")),
 		EntryDown: key.NewBinding(key.WithKeys("J", "shift+down"), key.WithHelp("J", "entry down")),
-		Open:      key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter/click", "every stretch of it")),
+		Open:      key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter/click", "every stretch of it, or where unattended time went")),
 		Session:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "its whole session")),
 		Fill:      key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "say where unattended time went")),
 		Back:      key.NewBinding(key.WithKeys("esc", "backspace"), key.WithHelp("esc", "back")),
