@@ -58,7 +58,8 @@ it was about, `p` for a
 meeting about the session in focus, recorded as Meeting, or `c` to carry on with whatever was in focus before, as one stretch
 with it. It also takes `l` for lunch, `m` for Meeting, or anything typed, which
 goes to the session in focus. Enter alone leaves it UNATTENDED, to fill in
-later from `timesheet -i`, which takes the same answers.
+later from `timesheet -i`, where `enter` or `e` on the entry asks with the same
+choices.
 
 `timesheet`, built from this repository, turns the records into a report: the
 time spent on each session and branch, a pie chart of the sessions beside the
@@ -273,8 +274,8 @@ periods, so the same work can be followed week to week.
 | `↑` `↓`, `j` `k`   | move through the totals or the days           |
 | `J` `K`            | move through the day's entries                |
 | `enter`, click     | every stretch of the row under the cursor     |
+| `enter`, `e`       | say where an UNATTENDED entry went            |
 | `s`                | every stretch of its whole session            |
-| `e`                | say where an UNATTENDED entry went            |
 | `esc`              | back a step, or close the detail              |
 | `r`                | read the records again                        |
 | `?`                | every key                                     |
