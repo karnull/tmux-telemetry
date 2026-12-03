@@ -65,7 +65,7 @@ choices.
 time spent on each session and branch, a pie chart of the sessions beside the
 average day, a timeline of every day, and an interactive view to browse it all.
 It also keeps a reflection on each project, written by hand, on what was done in
-it and how it went.
+it and how it went, and uploads the time to a Replicon timesheet.
 
 [![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/karshosphere/template-go)
 
@@ -112,7 +112,8 @@ build it with `make build`, which needs Go 1.26 or later.
 | `@telemetry-lunch-key`    | `\|`                      | prefix key that starts lunch, until any key is pressed              |
 
 The records go to `$XDG_STATE_HOME/telemetry`, or to `$TELEMETRY_DIR` when set,
-and the reflections to `projects/` in the same folder.
+and the reflections to `projects/` in the same folder, beside `replicon/` for
+uploading.
 
 
 ## Records
@@ -251,6 +252,58 @@ Reflections are Markdown, one file for each project, in `projects/` beside the
 records, such as `projects/Minecraft.md`, and can be read, kept in git or edited
 there directly. A project with a reflection but no records, such as one whose
 records were moved, is still listed.
+
+### Uploading to Replicon
+
+`timesheet upload` puts the time on a [Replicon](https://www.replicon.com)
+timesheet, under a project code for each piece of work: every branch, folder and
+label in each session. Without a period, it uploads the previous week.
+
+```sh
+timesheet upload                     # the previous week, asking for any code it lacks
+timesheet upload -cw --dry-run       # this week so far, to see what would be sent
+timesheet upload --code Minecraft=GAME-042 --code Internal=ADMIN-001
+timesheet upload --internal Roblox   # Roblox's time gives way as Internal's does
+timesheet upload -y                  # with the codes kept, and no questions
+timesheet upload --retry             # send again what Replicon didn't accept
+```
+
+* Only weekdays are uploaded, and each comes to 8 hours, or what `--hours` sets,
+  such as `7:30`.
+* Project work stays on the weekday it was done, up to 8 hours. The weekend's,
+  and any beyond 8 hours on a weekday, moves to the room left on the week's
+  other weekdays, the earliest first. Each project's week in Replicon is then
+  what was recorded, to the minute.
+* The Internal session gives way: it has whatever room the project work leaves,
+  and none when there's none. A session can be made part of Internal, to go
+  under Internal's code and give way as it does.
+* A week with more project work than its weekdays hold at 8 hours runs over
+  every day alike, rather than lose any. A weekend in a week with no weekday
+  worked has nowhere to go, and is left out, with a note to say so.
+* Each entry's comment names the work its time went on, such as
+  `Minecraft · chore/get-started`, and any time moved, such as
+  `(+1:00 from Sun 13/12)` or `(1:30 moved to Wed 09/12)`. Work sharing a code
+  shares an entry.
+* A day with UNATTENDED time is flagged first, as Internal stands in for it.
+
+It asks for the code of each piece of work, and one for Internal, offering the one
+each was last given, which Enter keeps. A session with one code for all its work
+can be given it when asked, or with a code followed by `--all` in answer to any
+of its work, or with `--code`. That code goes to all its work from then on,
+including work it hasn't seen yet, until `-` gives each its own again. Answering
+`internal` in the same places, or passing `--internal`, makes the session part of
+Internal. `--yes` asks only for codes it doesn't have.
+
+What it will send is shown, day by day, beside the time recorded, and sent once
+confirmed. Only the uploaded days of the rows for its codes are replaced: every
+other row and day on the timesheet is left as it was, and nothing is submitted.
+Each request waits in `temp/` beside the records until Replicon accepts it, so
+one that fails is kept, and `--retry` sends it again.
+
+The first upload asks for the Replicon login name, and an access token made in
+Replicon for that login. They are kept in `replicon/` beside the records, with
+the codes, the token readable only by its owner. `REPLICON_TOKEN` takes the
+token's place. Only the codes, times and comments of the days uploaded are sent.
 
 ### Interactive
 
