@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/karnull/tmux-telemetry/internal/export"
 	"github.com/karnull/tmux-telemetry/internal/period"
@@ -66,8 +67,10 @@ type options struct {
 
 	session, work string
 
-	format      string
-	color       string
+	format string
+	color  string
+
+	upload      uploadOptions
 	timetable   bool
 	interactive bool
 }
@@ -159,17 +162,7 @@ timesheet -pm -f csv > november.csv`,
 
 	f := cmd.Flags()
 	f.SortFlags = false
-	f.BoolVarP(&opts.current, "current", "c", false, "the day, week, month or year in progress")
-	f.BoolVarP(&opts.previous, "previous", "p", false, "the day, week, month or year before it (the default)")
-	unit := func(v *unitFlag, name, short, usage string) {
-		f.VarPF(v, name, short, usage).NoOptDefVal = "true"
-	}
-	unit(&opts.day, "day", "d", "a day, such as "+period.DayForms)
-	unit(&opts.week, "week", "w", "a week, such as "+period.WeekForms+" (the default)")
-	unit(&opts.month, "month", "m", "a month, such as "+period.MonthForms)
-	unit(&opts.year, "year", "y", "a year, such as "+period.YearForms)
-	f.StringVarP(&opts.since, "since", "s", "", "first day of a range, in any form --day takes")
-	f.StringVarP(&opts.until, "until", "u", "", "last day of a range, in any form --day takes (default today)")
+	periodFlags(f, &opts, true)
 	f.StringVarP(&opts.format, "format", "f", "text", "output as text, json or csv")
 	// the subcommands read the same records, in the same colours
 	shared := cmd.PersistentFlags()
@@ -183,8 +176,26 @@ timesheet -pm -f csv > november.csv`,
 	f.BoolVarP(&opts.timetable, "timetable", "t", false, "add each day's timetable to the text report")
 	f.BoolVarP(&opts.interactive, "interactive", "i", false, "browse the report in the terminal")
 
-	cmd.AddCommand(projectCommand(env, &opts))
+	cmd.AddCommand(projectCommand(env, &opts), uploadCommand(env, &opts))
 	return cmd
+}
+
+// periodFlags are the options that pick a period, which upload takes too; --year
+// is left out where -y means yes
+func periodFlags(f *pflag.FlagSet, opts *options, year bool) {
+	f.BoolVarP(&opts.current, "current", "c", false, "the day, week, month or year in progress")
+	f.BoolVarP(&opts.previous, "previous", "p", false, "the day, week, month or year before it (the default)")
+	unit := func(v *unitFlag, name, short, usage string) {
+		f.VarPF(v, name, short, usage).NoOptDefVal = "true"
+	}
+	unit(&opts.day, "day", "d", "a day, such as "+period.DayForms)
+	unit(&opts.week, "week", "w", "a week, such as "+period.WeekForms+" (the default)")
+	unit(&opts.month, "month", "m", "a month, such as "+period.MonthForms)
+	if year {
+		unit(&opts.year, "year", "y", "a year, such as "+period.YearForms)
+	}
+	f.StringVarP(&opts.since, "since", "s", "", "first day of a range, in any form --day takes")
+	f.StringVarP(&opts.until, "until", "u", "", "last day of a range, in any form --day takes (default today)")
 }
 
 type unitChoice struct {
