@@ -158,17 +158,7 @@ func edit(env Env, text string) (string, error) {
 		return "", err
 	}
 
-	editor := env.Getenv("VISUAL")
-	if editor == "" {
-		editor = env.Getenv("EDITOR")
-	}
-	if editor == "" {
-		editor = "vi"
-	}
-	// the editor can carry its own arguments, such as code --wait, as git allows
-	cmd := exec.Command("sh", "-c", editor+` "$1"`, "sh", path)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	if editor, err := openEditor(env, path); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return "", fmt.Errorf("%s exited with status %d, so nothing was saved; the draft is in %s", editor, exit.ExitCode(), path)
@@ -182,4 +172,20 @@ func edit(env Env, text string) (string, error) {
 	}
 	os.Remove(path)
 	return string(edited), nil
+}
+
+// openEditor opens a file in $VISUAL or $EDITOR, or vi without either, and waits
+// for it to close. It says which editor it ran.
+func openEditor(env Env, path string) (string, error) {
+	editor := env.Getenv("VISUAL")
+	if editor == "" {
+		editor = env.Getenv("EDITOR")
+	}
+	if editor == "" {
+		editor = "vi"
+	}
+	// the editor can carry its own arguments, such as code --wait, as git allows
+	cmd := exec.Command("sh", "-c", editor+` "$1"`, "sh", path)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return editor, cmd.Run()
 }

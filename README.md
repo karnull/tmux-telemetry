@@ -65,7 +65,8 @@ choices.
 time spent on each session and branch, a pie chart of the sessions beside the
 average day, a timeline of every day, and an interactive view to browse it all.
 It also keeps a reflection on each project, written by hand, on what was done in
-it and how it went.
+it and how it went, and exports each weekday's time by project code, to copy
+into a timesheet.
 
 [![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/karshosphere/template-go)
 
@@ -112,7 +113,8 @@ build it with `make build`, which needs Go 1.26 or later.
 | `@telemetry-lunch-key`    | `\|`                      | prefix key that starts lunch, until any key is pressed              |
 
 The records go to `$XDG_STATE_HOME/telemetry`, or to `$TELEMETRY_DIR` when set,
-and the reflections to `projects/` in the same folder.
+and the reflections to `projects/` in the same folder, beside `codes.json` for
+exporting.
 
 
 ## Records
@@ -251,6 +253,54 @@ Reflections are Markdown, one file for each project, in `projects/` beside the
 records, such as `projects/Minecraft.md`, and can be read, kept in git or edited
 there directly. A project with a reflection but no records, such as one whose
 records were moved, is still listed.
+
+### Exporting by project code
+
+`timesheet export` puts each weekday's time under a project code, one for each
+piece of work: every branch, folder and label in each session. It makes a CSV
+with a row for each day and code, opens it in `$VISUAL` or `$EDITOR`, and deletes
+it once the editor closes. When the output isn't a terminal, the CSV is written
+to it instead. Without a period, it exports the current week.
+
+```sh
+timesheet export                     # this week so far, asking for each code
+timesheet export -pw -y              # the previous week, with the codes kept
+timesheet export --code Minecraft=GAME-042 --code Internal=ADMIN-001
+timesheet export --internal Roblox   # Roblox's time gives way as Internal's does
+timesheet export -y > week.csv       # for a spreadsheet
+```
+
+```csv
+date,day,code,time,note
+07/12/2026,Mon,GAME-042,6:00,Minecraft · main
+07/12/2026,Mon,ADMIN-001,2:00,Internal · standup
+```
+
+* Only weekdays get rows, and each comes to 8 hours, or what `--hours` sets,
+  such as `7:30`.
+* Project work stays on the weekday it was done, up to 8 hours. The weekend's,
+  and any beyond 8 hours on a weekday, moves to the room left on the week's
+  other weekdays, the earliest first, so each project's week is what was
+  recorded, to the minute.
+* The Internal session gives way: it has whatever room the project work leaves,
+  and none when there's none. A session can be made part of Internal, to go
+  under Internal's code and give way as it does.
+* A week with more project work than its weekdays hold runs over every day
+  alike, rather than lose any. A weekend in a week with no weekday worked has
+  nowhere to go, and is left out, with a note to say so.
+* Each row's note names the work its time went on, the same wherever the time
+  lands. Work sharing a code shares a row.
+* A day with UNATTENDED time is flagged first, as Internal stands in for it.
+
+It asks for the code of each piece of work, and one for Internal, offering the
+one each was last given, which Enter keeps. A session with one code for all its
+work can be given it when asked, or with a code followed by `--all` in answer to
+any of its work, or with `--code`. That code goes to all its work from then on,
+including work it hasn't seen yet, until `-` gives each its own again. Answering
+`internal` in the same places, or passing `--internal`, makes the session part of
+Internal. `--yes` asks only for codes it doesn't have. The codes are kept in
+`codes.json` beside the records, and the questions go to stderr, so the CSV can
+be piped on its own.
 
 ### Interactive
 
