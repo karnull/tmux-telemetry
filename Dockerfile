@@ -12,11 +12,23 @@ RUN apt update && apt upgrade -y \
         make \
         git \
         tmux \
+        curl \
         zsh \
         python3 \
     && apt clean \
     && apt autoremove \
     && rm -rf /var/lib/apt/lists/*
+
+# herdr, for the plugin's tests
+ARG HERDR_VERSION=0.9.5
+RUN arch=$(uname -m) \
+    && case "$arch" in \
+        x86_64) sum=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d ;; \
+        aarch64) sum=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c ;; \
+    esac \
+    && curl -fsSL -o /usr/local/bin/herdr "https://github.com/herdrdev/herdr/releases/download/v${HERDR_VERSION}/herdr-linux-${arch}" \
+    && echo "$sum  /usr/local/bin/herdr" | sha256sum -c - \
+    && chmod +x /usr/local/bin/herdr
 
 # Create non-root user
 RUN groupadd --gid 1000 user \
