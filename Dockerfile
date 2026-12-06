@@ -11,7 +11,6 @@ RUN apt update && apt upgrade -y \
         bash \
         make \
         git \
-        tmux \
         curl \
         zsh \
         python3 \
