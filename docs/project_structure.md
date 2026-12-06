@@ -2,7 +2,7 @@
 
 ## Overview
 
-Two halves share the repository. The tmux plugin records which session and
+Two halves share the repository. The herdr plugin records which workspace and
 branch has focus, as a CSV file for the week, rolled into one for each year.
 timesheet, in Go, reads those records, works out what was worked on and when,
 and shows it as text, JSON, CSV or an interactive TUI. It also sums each
@@ -14,11 +14,13 @@ counting time are tested apart from how they are shown.
 
 | Path                   | What it holds                                                          |
 |------------------------|------------------------------------------------------------------------|
-| `telemetry.tmux`       | the plugin's entry point, which tpm runs: it sets the hooks            |
+| `herdr-plugin.toml`    | the plugin's manifest: its hooks, actions and popups                   |
 | `telemetry.zsh`        | the prompt hook, sourced from `.zshrc`                                 |
 | `scripts/telemetry.sh` | writes and rolls the records, keeps watch, and asks after quiet spells |
+| `scripts/api.zsh`      | talks to herdr's socket, which bash cannot open                        |
 | `scripts/release.sh`   | timesheet's release build, from the template                           |
-| `tests/`               | the plugin's tests, which `make test` runs after timesheet's           |
+| `tests/`               | the plugin's tests, which `make test` runs after timesheet's, with a   |
+|                        | private herdr server set up by `tests/lib/`                            |
 | `cmd/`                 | timesheet's entry point: version, error output and exit status         |
 | `internal/`            | the rest of timesheet, one package per step                            |
 | `docs/`                | this file                                                              |

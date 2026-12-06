@@ -1,63 +1,62 @@
 # tmux-telemetry
 
-Keeps a log of where the working day went, without changing how you work. It
-assumes one tmux session per project: every switch between sessions, windows
-and panes is logged with the session name and the git branch in focus, or the
-folder when outside a repository. A shell hook also logs each prompt, so `cd`
-through any alias, and `git switch`, are picked up without wrapping either.
+Keeps a log of where the working day went, without changing how you work. A
+[herdr](https://herdr.dev) plugin, it assumes one workspace per project: every
+switch between workspaces, tabs and panes is logged with the workspace's name and
+the git branch in focus, or the folder when outside a repository. A shell hook
+also logs each prompt, so `cd` through any alias, and `git switch`, are picked up
+without wrapping either.
 
-Panes in the background, sessions with no client attached and ignored sessions
-log nothing. Detaching tmux counts as away.
+Panes in the background, anything while no client is attached, and ignored
+workspaces log nothing. Detaching herdr counts as away.
 
-Rename a window to say what the time is going on, and that goes down in place of
-the branch, whatever the pane shows. Bench, Research and Hardware are the names,
-in any case.
-
-A session named Internal, in any case, records the window's name as its work in
-place of the branch or folder, wherever its panes are. A meeting there still goes
-down as one.
+Name a pane or a tab to say what the time is going on, and that goes down in
+place of the branch, whatever the pane shows. A pane's name comes before its
+tab's, and a tab named only by its number counts as unnamed. Bench, Research and
+Hardware, in any case, go down in that case, so `research` and `Research` are the
+same work.
 
 ### Breaks
 
-Prefix `\` steps away from the keyboard and prefix `|` goes to lunch. Either
-covers the whole screen with AFK or LUNCH until any key is pressed, which ends
-the break and goes back to whatever is in focus. Breaks belong to no session:
-timesheet lists them but leaves them out of every total. Nothing behind the
-overlay, such as a command finishing at a prompt, counts as being back.
-`@telemetry-afk-key` and `@telemetry-lunch-key` choose other keys.
+Prefix `\` steps away from the keyboard and prefix `|` goes to lunch, with the
+key bindings from [Install](#install). Either covers the whole screen with AFK or
+LUNCH until any key is pressed, which ends the break and goes back to whatever
+is in focus. Breaks belong to no workspace: timesheet lists them but leaves them
+out of every total. Nothing behind the overlay, such as a command finishing at a
+prompt, counts as being back.
 
 ### Meetings
 
-Prefix `m` starts a meeting about the project in focus: its session shows as
-`<Minecraft>`, and the time goes down as Meeting for that session, whatever the
+Prefix `m` starts a meeting about the project in focus: its workspace shows as
+`<Minecraft>`, and the time goes down as Meeting for that workspace, whatever the
 pane shows, so you can carry on doodling. Prefix `M` starts an external meeting,
-which belongs to no project: every session shows as `[Minecraft]`, and the time
+which belongs to no project: every workspace shows as `[Minecraft]`, and the time
 goes down as Meeting under a session of its own, External. The same key again
 ends the meeting, and starting one ends any other. Ending an external meeting
 opens a popup asking what it was about, and the answer stands in for Meeting as
-its work; Enter alone leaves it as Meeting. A project meeting stays as Meeting. `@telemetry-meeting-key` and
-`@telemetry-external-key` choose other keys, for anyone who would rather keep
-tmux's own prefix `m` and `M` for marking panes.
+its work; Enter alone leaves it as Meeting. A project meeting stays as Meeting.
 
 ### When the day ends
 
-A watcher runs beside tmux, and reloading the config starts a fresh one, so an
-updated plugin takes effect without restarting tmux. The day ends when tmux
-stops, or where the records stopped when the machine was turned off or
-hibernated. A gap shorter than
-`@telemetry-restart` minutes, from restarting the machine or tmux, goes down as
-AFK instead.
+A watcher runs beside herdr, started with it, and an updated plugin's watcher
+takes over the next time herdr starts. The day ends when herdr stops, or where
+the records stopped when the machine was turned off or hibernated. A gap shorter
+than `restart` minutes, from restarting the machine or herdr, goes down as AFK
+instead.
 
 ### Quiet spells
 
-After `@telemetry-idle` minutes with no key pressed in tmux, a popup asks whether
-anyone is still there, unless a break or a meeting is on. No, or no answer in two minutes, records the time since
-the last key as UNATTENDED. On coming back, a second popup asks where you were:
+herdr says nothing of keys pressed, so the screen stands in for them: after
+`idle` minutes with focus staying put and the pane in focus showing nothing new,
+a popup asks whether anyone is still there, unless a break or a meeting is on.
+Output from an agent herdr sees working in the pane doesn't count, but any other,
+such as a build's or a clock's, does. No, or no answer in two minutes, records
+the time since anything last happened as UNATTENDED. On coming back, a second popup asks where you were:
 `a` for AFK, `e` for an external meeting, recorded under External and asked what
 it was about, `p` for a
-meeting about the session in focus, recorded as Meeting, or `c` to carry on with whatever was in focus before, as one stretch
+meeting about the workspace in focus, recorded as Meeting, or `c` to carry on with whatever was in focus before, as one stretch
 with it. It also takes `l` for lunch, `m` for Meeting, or anything typed, which
-goes to the session in focus. Enter alone leaves it UNATTENDED, to fill in
+goes to the workspace in focus. Enter alone leaves it UNATTENDED, to fill in
 later from `timesheet -i`, where `enter` or `e` on the entry asks with the same
 choices.
 
@@ -72,26 +71,62 @@ it and how it went.
 
 ## Install
 
-With [tpm](https://github.com/tmux-plugins/tpm), in `tmux.conf`:
+It needs herdr 0.9.5 or later, and zsh, which the plugin also uses to reach
+herdr's socket.
 
-```tmux
-set -g @plugin 'karnull/tmux-telemetry'
+```sh
+herdr plugin install karnull/tmux-telemetry
 ```
 
-Or from a clone:
-
-```tmux
-run-shell /path/to/tmux-telemetry/telemetry.tmux
-```
+Or from a clone, `herdr plugin link /path/to/tmux-telemetry`. Restart herdr
+afterwards, so the plugin's watcher starts with it.
 
 Then, for the prompt hook, in `.zshrc`:
 
 ```zsh
-[[ -n $TELEMETRY_HOME ]] && source "$TELEMETRY_HOME/telemetry.zsh"
+telemetry_hook=${XDG_STATE_HOME:-$HOME/.local/state}/herdr/plugins/telemetry/telemetry.zsh
+[[ -r $telemetry_hook ]] && source "$telemetry_hook"
 ```
 
-The plugin sets `TELEMETRY_HOME` in the tmux environment, so it only reaches
-shells started after the plugin loads. Only zsh is supported.
+The plugin links the hook there as herdr starts, wherever herdr installed it. It
+only reaches shells started after that. Only zsh is supported.
+
+herdr leaves key bindings to its own config, so add the plugin's to
+`~/.config/herdr/config.toml`, choosing other keys if you like:
+
+```toml
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "telemetry.meeting"
+
+[[keys.command]]
+key = "prefix+shift+m"
+type = "plugin_action"
+command = "telemetry.external"
+
+[[keys.command]]
+key = "prefix+backslash"
+type = "plugin_action"
+command = "telemetry.afk"
+
+[[keys.command]]
+key = "prefix+|"
+type = "plugin_action"
+command = "telemetry.lunch"
+```
+
+`herdr server reload-config` picks them up.
+
+### From tmux
+
+The tmux plugin is gone: herdr workspaces stand where tmux sessions did, and
+records from before carry on into the same reports. The options move from
+`@telemetry-*` in `tmux.conf` to the plugin's `config.toml`, under their names
+without the prefix, and the `-key` options become the bindings above. Panes and
+tabs are recorded by any name given to them, where tmux only took the label
+names, and a workspace named Internal is no longer special: name its tabs
+instead. The `.zshrc` line changes to the one above.
 
 For `timesheet`, take the binary for your system from the latest release, or
 build it with `make build`, which needs Go 1.26 or later.
@@ -99,17 +134,21 @@ build it with `make build`, which needs Go 1.26 or later.
 
 ## Options
 
-| Option                    | Default                   | What it does                                                        |
-|---------------------------|---------------------------|---------------------------------------------------------------------|
-| `@telemetry-ignore`       | empty                     | sessions never logged, space separated                              |
-| `@telemetry-trunk`        | `main master`             | branches recorded by folder name, space separated                   |
-| `@telemetry-labels`       | `Bench Research Hardware` | window names recorded in place of the branch, space separated       |
-| `@telemetry-idle`         | `5`                       | minutes without a key pressed before asking whether anyone is there |
-| `@telemetry-restart`      | `15`                      | minutes a gap can last and still be a restart, recorded as AFK      |
-| `@telemetry-meeting-key`  | `m`                       | prefix key that starts and ends a project meeting                   |
-| `@telemetry-external-key` | `M`                       | prefix key that starts and ends an external meeting                 |
-| `@telemetry-afk-key`      | `\`                       | prefix key that starts AFK, until any key is pressed                |
-| `@telemetry-lunch-key`    | `\|`                      | prefix key that starts lunch, until any key is pressed              |
+Options go in `config.toml` in the plugin's config folder, which
+`herdr plugin config-dir telemetry` prints, one to a line:
+
+```toml
+ignore = "Scratch Dotfiles"
+idle = 10
+```
+
+| Option    | Default                   | What it does                                                             |
+|-----------|---------------------------|--------------------------------------------------------------------------|
+| `ignore`  | empty                     | workspaces never logged, space separated                                 |
+| `trunk`   | `main master`             | branches recorded by folder name, space separated                        |
+| `labels`  | `Bench Research Hardware` | names written in this case whatever case a pane or tab gives them        |
+| `idle`    | `5`                       | minutes with nothing happening before asking whether anyone is there     |
+| `restart` | `15`                      | minutes a gap can last and still be a restart, recorded as AFK           |
 
 The records go to `$XDG_STATE_HOME/telemetry`, or to `$TELEMETRY_DIR` when set,
 and the reflections to `projects/` in the same folder.
@@ -137,8 +176,8 @@ timestamp,event,session,context
 |-------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `timestamp` | RFC 3339, with the offset                                                                                                                                                                                   |
 | `event`     | `focus` when a pane gains focus or shows a prompt, `away` on detach, `lunch` and `afk` for a break and a restart, `idle` for a quiet spell, `topic` for what an external meeting begun then was about |
-| `session`   | the tmux session                                                                                                                                                                                            |
-| `context`   | the window's label; else the git branch; the folder name on the trunk; the folder outside git; empty at home                                                                                                |
+| `session`   | the herdr workspace; the column keeps its name from the tmux plugin                                                                                                                                         |
+| `context`   | the pane's name, else the tab's; else the git branch; the folder name on the trunk; the folder outside git; empty at home                                                                                   |
 
 ## timesheet
 
@@ -201,7 +240,7 @@ status 2, and any other failure with 1. `timesheet completion zsh` (or `bash`,
   goes to the next place the work stays, from when it started. A quick hop away
   and straight back leaves one stretch, and passing through just before a detach
   or the end of the day isn't counted.
-* Detaching tmux counts as away until the next record.
+* Detaching herdr counts as away until the next record.
 * External, for meetings that belong to no project, comes after every project,
   just above AFK and the other breaks.
 * The totals table keeps each session's rows together, the sessions longest first
@@ -291,10 +330,10 @@ make format           # format in place; make format-dry-run lists what needs it
 make release          # cross-compile each release target into dist/
 ```
 
-`tests/record.sh`, `tests/watch.sh` and `tests/idle.sh` drive a private tmux
-server, and need tmux, zsh, git and python3, and `tests/roll.sh` builds
-timesheet to check a roll changes nothing it reports, all of which the dev
-container has. CI runs the four make targets in
+`tests/record.sh`, `tests/watch.sh` and `tests/idle.sh` drive a private herdr
+server with a client attached, and need herdr, zsh, git and python3, and
+`tests/roll.sh` builds timesheet to check a roll changes nothing it reports, all
+of which the dev container has. CI runs the four make targets in
 the dev container on every pull request, and publishes a release on each merge
 to main, with its version worked out from the commit messages.
 
