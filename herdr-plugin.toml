@@ -1,0 +1,75 @@
+id = "telemetry"
+name = "Telemetry"
+# releases are tagged from the commit messages, so this only says the manifest's format
+version = "1.0.0"
+min_herdr_version = "0.9.5"
+description = "Logs which workspace and branch has focus, for timesheet to report on"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["bash", "scripts/telemetry.sh", "start"]
+
+# switching workspace, tab or pane, and naming one, log what is in focus
+[[events]]
+on = "pane.focused"
+command = ["bash", "scripts/telemetry.sh", "event"]
+
+[[events]]
+on = "tab.focused"
+command = ["bash", "scripts/telemetry.sh", "event"]
+
+[[events]]
+on = "workspace.focused"
+command = ["bash", "scripts/telemetry.sh", "event"]
+
+[[events]]
+on = "tab.renamed"
+command = ["bash", "scripts/telemetry.sh", "event"]
+
+[[events]]
+on = "workspace.renamed"
+command = ["bash", "scripts/telemetry.sh", "event"]
+
+[[actions]]
+id = "meeting"
+title = "Start or end a project meeting"
+command = ["bash", "scripts/telemetry.sh", "meeting"]
+
+[[actions]]
+id = "external"
+title = "Start or end an external meeting"
+command = ["bash", "scripts/telemetry.sh", "external"]
+
+[[actions]]
+id = "afk"
+title = "Step away from the keyboard"
+command = ["bash", "scripts/telemetry.sh", "break", "afk"]
+
+[[actions]]
+id = "lunch"
+title = "Go to lunch"
+command = ["bash", "scripts/telemetry.sh", "break", "lunch"]
+
+[[panes]]
+id = "break"
+title = "Break"
+placement = "popup"
+width = "100%"
+height = "100%"
+command = ["bash", "scripts/telemetry.sh", "overlay"]
+
+[[panes]]
+id = "ask"
+title = "telemetry"
+placement = "popup"
+width = 66
+height = 11
+command = ["bash", "scripts/telemetry.sh", "ask"]
+
+[[panes]]
+id = "topic"
+title = "telemetry"
+placement = "popup"
+width = 66
+height = 9
+command = ["bash", "scripts/telemetry.sh", "topic"]

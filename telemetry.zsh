@@ -1,10 +1,9 @@
 # Source from .zshrc. Every prompt logs focus, so cd through any alias, and git switch, are caught
 
-[[ -n $TELEMETRY_HOME ]] || return 0
+[[ $HERDR_ENV == 1 && -n $HERDR_PANE_ID ]] || return 0
 
-_telemetry_record() { "$TELEMETRY_HOME/scripts/telemetry.sh" record "$TMUX_PANE" &>/dev/null &! }
+typeset -g _telemetry_script=${${(%):-%x}:A:h}/scripts/telemetry.sh
+_telemetry_record() { "$_telemetry_script" record "$HERDR_PANE_ID" &>/dev/null &! }
 
-if [[ -n $TMUX ]]; then
-    autoload -Uz add-zsh-hook
-    add-zsh-hook precmd _telemetry_record
-fi
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _telemetry_record

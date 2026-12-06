@@ -3,16 +3,13 @@
 # A quiet spell asks whether anyone is there; away leaves it UNATTENDED until
 # whoever is back says where they were
 
-for tool in python3 tmux setsid; do
+for tool in python3 herdr zsh setsid; do
     command -v "$tool" >/dev/null || { echo "idle: skipped, needs $tool"; exit 0; }
 done
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRATCH=$(mktemp -d)
-trap 'tmux kill-server 2>/dev/null; wait; rm -rf "$SCRATCH"' EXIT
+source "$(dirname "${BASH_SOURCE[0]}")/lib/herdr.bash"
 
-unset TMUX
-export TMUX_TMPDIR="$SCRATCH" TELEMETRY_DIR="$SCRATCH/logs" TERM=xterm-256color TZ=UTC
+export TZ=UTC
 failed=0
 
 rows() { grep -hv '^timestamp' "$TELEMETRY_DIR"/*.csv; }
@@ -67,59 +64,37 @@ rm -rf "$TELEMETRY_DIR"
 
 # quiet on a break asks nothing, as nobody is there, and nor does it in a
 # meeting, which says where the time is going
-export TELEMETRY_TICK=1 TELEMETRY_IDLE_AFTER=3
+# attaching takes three seconds, so a spell is longer than that
+export TELEMETRY_TICK=1 TELEMETRY_IDLE_AFTER=5
 for away in "afk Work" "lunch Work" "- <Work>" "- [Work]"; do
-    tmux -f /dev/null new-session -d -s "${away#* }"
-    tmux run-shell "$ROOT/telemetry.tmux"
-    python3 - "${away% *}" <<'PY'
-import os, pty, select, sys, time
-pid, fd = pty.fork()
-if pid == 0:
-    os.execvp("tmux", ["tmux", "attach"])
-start = time.time()
-# prefix \ and | take AFK and lunch
-key = {"afk": b"\x02\\", "lunch": b"\x02|"}.get(sys.argv[1])
-while time.time() < start + 6:
-    if key and time.time() > start + 1:
-        os.write(fd, key)
-        key = None
-    if select.select([fd], [], [], 0.2)[0]:
-        try:
-            os.read(fd, 65536)
-        except OSError:
-            break
-PY
+    herdr_up
+    workspace "${away#* }" "$SCRATCH" > /dev/null
+    sleep 1
+    attach 12
+    # prefix \ and | take AFK and lunch
+    case "${away% *}" in
+        afk) press '\x02\\' 7 ;;
+        lunch) press '\x02|' 7 ;;
+        *) sleep 7 ;;
+    esac
     [ -e "$TELEMETRY_DIR/.asked" ] && { echo "idle: $away should not be asked about"; failed=1; }
     if [[ "${away% *}" != - ]] && ! grep -q ",${away% *},," "$TELEMETRY_DIR"/week.csv; then
         echo "idle: prefix should have started ${away% *}"
         failed=1
     fi
-    tmux kill-server
-    sleep 2
+    down
     rm -rf "$TELEMETRY_DIR"
 done
 
 # a client goes quiet, says it is stepping away, comes back and says it was AFK
-tmux -f /dev/null new-session -d -s Work
-tmux run-shell "$ROOT/telemetry.tmux"
-python3 - <<'PY' &
-import os, pty, select, time
-pid, fd = pty.fork()
-if pid == 0:
-    os.execvp("tmux", ["tmux", "attach", "-t", "Work"])
-start = time.time()
-script = [(6, b"n"), (8, b"x"), (9, b"a\r")]
-while time.time() < start + 13:
-    if script and time.time() > start + script[0][0]:
-        os.write(fd, script.pop(0)[1])
-    # a quiet screen sends nothing, so wait only a little for it
-    if select.select([fd], [], [], 0.2)[0]:
-        try:
-            os.read(fd, 65536)
-        except OSError:
-            break
-PY
-sleep 12
+herdr_up
+workspace Work "$SCRATCH" > /dev/null
+sleep 1
+attach 18
+sleep 5
+press n 2
+press x 1
+press 'a\r' 3
 
 events=$(rows | cut -d, -f2 | grep -v focus)
 check "away, then AFK" "$events" "$(printf '%s\n' idle afk)"
@@ -130,6 +105,22 @@ if [[ -z "$idle" || "$(date -d "$afk" +%s)" != "$(( $(date -d "$idle" +%s) + 1 )
     failed=1
 fi
 check "back at work after answering" "$(rows | tail -n 1 | cut -d, -f2,3)" "focus,Work"
+
+down
+rm -rf "$TELEMETRY_DIR"
+
+# a screen that keeps changing means someone is there, unless an agent working
+# in the pane is what changes it
+herdr_up
+pane=$(pane_of "$(workspace Work "$SCRATCH")")
+sleep 1
+herdr pane run "$pane" 'while sleep 0.5; do date +%N; done' > /dev/null
+attach 30
+sleep 5
+[ -e "$TELEMETRY_DIR/.asked" ] && { echo "idle: a changing screen should not be asked about"; failed=1; }
+herdr pane report-agent --source test --agent tester --state working "$pane" > /dev/null
+sleep 8
+[ -e "$TELEMETRY_DIR/.asked" ] || { echo "idle: an agent working alone should be asked about"; failed=1; }
 
 (( failed )) && exit 1
 echo "idle: ok"

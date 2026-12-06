@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
-# Logs which tmux session and git branch (or folder) has focus, to a CSV file for
-# the week that is rolled into one for its year each Monday; timesheet turns the
-# records into a report
+# Logs which herdr workspace and git branch (or folder) has focus, to a CSV file
+# for the week that is rolled into one for its year each Monday; timesheet turns
+# the records into a report
 
 ACTION=$1
 shift
@@ -11,14 +11,14 @@ LOGS="${TELEMETRY_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/telemetry}"
 HEADER="timestamp,event,session,context"
 LABELS="Bench Research Hardware"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+API="$(dirname "$SELF")/api.zsh"
+PLUGIN=${HERDR_PLUGIN_ID:-telemetry}
+CONFIG="${HERDR_PLUGIN_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/config/$PLUGIN}/config.toml"
 
-# how often the watcher looks, in seconds; the tests make it shorter
-TICK=${TELEMETRY_TICK:-60}
-
-# the watcher outlives the tmux that started it, so it names the server's socket
-tmux() {
-    command tmux ${TELEMETRY_SOCKET:+-S "$TELEMETRY_SOCKET"} "$@"
-}
+# how often the watcher looks, in seconds, and how long a gap between two looks
+# must be to mean the machine slept; the tests make both shorter
+TICK=${TELEMETRY_TICK:-5}
+GAP=${TELEMETRY_GAP:-120}
 
 
 show_help() {
@@ -26,36 +26,171 @@ cat <<'EOF'
 Usage: telemetry [action]
 
 Actions:
-  record <PANE>   log the session, and the window's label or else the branch or folder
-  away            log that tmux was detached
-  watch           keep watch while tmux runs: a gap from a restart goes down as
-                  AFK, and the day ends when tmux or the machine stops
+  record [PANE]   log the workspace, and the pane's or tab's name or else the
+                  branch or folder; the pane in focus without one
+  event           run by herdr when focus moves or something is renamed
+  start           run by herdr when it starts: start the watcher
+  watch           keep watch while herdr runs: a gap from a restart goes down as
+                  AFK, detaching is away, and the day ends when herdr or the
+                  machine stops
   resume <FROM> <TO>
                   log a gap between two moments, as seconds since 1970
-  ask <SINCE> <SESSION> <CLIENT>
+  ask [SINCE] [SESSION]
                   in a popup, ask whether anyone is there after a quiet spell,
                   and once they are back, where they were
   answer <SINCE> <SESSION> <ANSWER>
                   log where the time since a quiet spell began went
-  meeting <PANE>  start or end a project meeting in the pane's session
-  external <PANE> start or end an external meeting, which marks every session;
+  meeting         start or end a project meeting in the workspace in focus
+  external        start or end an external meeting, which marks every workspace;
                   ending one asks what it was about
-  topic <SINCE>   in a popup, ask what the external meeting begun then was about
-  break <afk|lunch> <CLIENT>
-                  log a break, and cover the client's screen until a key is pressed
-  overlay <afk|lunch> <CLIENT>
+  topic [SINCE]   in a popup, ask what the external meeting begun then was about
+  break <afk|lunch>
+                  log a break, and cover the screen until a key is pressed
+  overlay [afk|lunch]
                   runs in the break's popup: show it, and end it on any key
   roll            add the weeks before this one to their year files, with repeated
                   records folded together; the first record of a week does this
 
 Notes:
-  - record and away are run by the tmux and shell hooks, not by hand
+  - herdr and the shell hook run record, event and start, not by hand
+  - popups take their arguments from TELEMETRY_SINCE, TELEMETRY_SESSION and
+    TELEMETRY_BREAK when run by herdr
   - timesheet reads the records and reports the time spent
 EOF
 }
 
+# <name>: a setting from the plugin's config.toml, written as name = value
 option() {
-    tmux show-option -gqv "@telemetry-$1" 2>/dev/null
+    local key value
+    [[ -r "$CONFIG" ]] || return 0
+    while IFS='=' read -r key value; do
+        key=${key//[[:space:]]/}
+        [[ "$key" == "$1" ]] || continue
+        value=${value#"${value%%[![:space:]]*}"}
+        value=${value%"${value##*[![:space:]]}"}
+        [[ "$value" == \"*\" ]] && value=${value:1:-1}
+        echo "$value"
+        return
+    done < "$CONFIG"
+}
+
+
+#-------------------------------------------------------------------------------
+# herdr
+
+# <request>...: each request on herdr's socket, and each response on a line
+api() {
+    zsh -f "$API" "$@" 2>/dev/null
+}
+
+# <method> [params]: a request as herdr's API takes it
+request() {
+    printf '{"id":"telemetry","method":"%s","params":%s}' "$1" "${2:-"{}"}"
+}
+
+# <text>: as a JSON string
+quote() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    s=${s//$'\t'/\\t}
+    printf '"%s"' "$s"
+}
+
+# <json>: every value in it as its path, a tab and the value as JSON writes it,
+# one a line, with paths such as result.workspaces.0.label
+json_flat() {
+    local rest=$1 token depth=0 want_key=0 path i
+    local kind=() key=()
+    local re='^[[:space:]]*("([^"\\]|\\.)*"|[][{}:,]|[^][{}:,"[:space:]]+)'
+    while [[ $rest =~ $re ]]; do
+        token=${BASH_REMATCH[1]}
+        rest=${rest:${#BASH_REMATCH[0]}}
+        case "$token" in
+            "{"|"[")
+                (( depth++ ))
+                kind[depth]=$token
+                key[depth]=0
+                [[ "$token" == "{" ]] && want_key=1
+                ;;
+            "}"|"]")
+                (( depth-- ))
+                ;;
+            ",")
+                if [[ "${kind[depth]}" == "[" ]]; then
+                    (( key[depth]++ ))
+                else
+                    want_key=1
+                fi
+                ;;
+            ":")
+                ;;
+            *)
+                if (( want_key )); then
+                    # herdr's keys are plain names, so their quotes are all there is to strip
+                    key[depth]=${token:1:-1}
+                    want_key=0
+                    continue
+                fi
+                path=${key[1]}
+                for (( i = 2; i <= depth; i++ )); do
+                    path+=".${key[i]}"
+                done
+                printf '%s\t%s\n' "$path" "$token"
+                ;;
+        esac
+    done
+}
+
+# <value>: a JSON value as plain text; a string loses its quotes and escapes
+json_text() {
+    local s=$1
+    [[ "$s" == \"*\" ]] || { [[ "$s" != null ]] && printf '%s' "$s"; return; }
+    s=${s:1:-1}
+    s=${s//\\\"/\"}
+    s=${s//\\\//\/}
+    printf '%b' "$s"
+}
+
+# <flat> <path>: the value at the path, from json_flat, as plain text; fails
+# when there is none
+json_get() {
+    local path value
+    while IFS=$'\t' read -r path value; do
+        if [[ "$path" == "$2" ]]; then
+            [[ "$value" == null ]] && return 1
+            json_text "$value"
+            return
+        fi
+    done <<< "$1"
+    return 1
+}
+
+# whether herdr has a client attached; clearing a window title nobody set
+# changes nothing, and is refused when there is no client to clear it for.
+# Fails when herdr isn't running at all.
+attached() {
+    local reply
+    reply=$(api "$(request client.window_title.clear)") && [[ "$reply" == *'"result"'* ]] || return 2
+    [[ "$reply" != *'"no_foreground_client"'* ]]
+}
+
+# <workspace id> <label>
+rename_workspace() {
+    api "$(request workspace.rename "{\"workspace_id\":$(quote "$1"),\"label\":$(quote "$2")}")" > /dev/null
+}
+
+# <entrypoint> [NAME=VALUE]...: one of the plugin's popups, with what it needs to know
+popup() {
+    local entrypoint=$1 env pair
+    shift
+    env="\"TELEMETRY_DIR\":$(quote "$LOGS")"
+    for pair in "$@"; do
+        env+=",$(quote "${pair%%=*}"):$(quote "${pair#*=}")"
+    done
+    api "$(request plugin.pane.open "{\"plugin_id\":$(quote "$PLUGIN"),\"entrypoint\":$(quote "$entrypoint"),\"placement\":\"popup\",\"focus\":true,\"env\":{$env}}")" > /dev/null
 }
 
 #-------------------------------------------------------------------------------
@@ -141,18 +276,47 @@ unmark() {
     printf -v "$1" '%s' "$_unmarked"
 }
 
-# only the pane in focus counts, so background panes finishing a command don't
-record_pane() {
-    local active session name path ignore trunk window labels context
-    # read folds runs of tabs together, so fields that may be empty carry a leading =
-    IFS=$'\t' read -r active session path ignore trunk labels window < <(tmux display-message -p -t "$1" \
-        '#{&&:#{session_attached},#{&&:#{window_active},#{pane_active}}}	#{session_name}	#{pane_current_path}	=#{@telemetry-ignore}	=#{@telemetry-trunk}	=#{@telemetry-labels}	=#{window_name}')
-    ignore=${ignore#=} trunk=${trunk#=} labels=${labels#=} window=${window#=}
-    unmark name "$session"
+# <pane> <tab> <tab number> <labels>: the name given to the pane, or else to its
+# tab; a tab nobody has named goes by its number
+named() {
+    local pane=$1 tab=$2 number=$3 labels=$4
+    if [[ -n "$pane" ]]; then
+        label "$pane" "$labels" || echo "$pane"
+    elif [[ -n "$tab" && "$tab" != "$number" ]]; then
+        label "$tab" "$labels" || echo "$tab"
+    else
+        return 1
+    fi
+}
 
-    [[ "$active" == 1 && -n "$name" && " $ignore " != *" $name "* ]] || return 0
+# [pane]: only the pane in focus counts, so background panes finishing a command
+# don't; without a pane, whichever has focus
+record_pane() {
+    local replies flat session name path ignore pane tab number context
     # a prompt behind the break's overlay is no sign anyone is back
     on_break && return 0
+    attached || return 0
+
+    if [[ -n "$1" ]]; then
+        flat=$(json_flat "$(api "$(request pane.get "{\"pane_id\":$(quote "$1")}")")")
+    else
+        flat=$(json_flat "$(api "$(request pane.current)")")
+    fi
+    [[ "$(json_get "$flat" result.pane.focused)" == true ]] || return 0
+    pane=$(json_get "$flat" result.pane.label)
+    path=$(json_get "$flat" result.pane.foreground_cwd) || path=$(json_get "$flat" result.pane.cwd)
+
+    mapfile -t replies < <(api \
+        "$(request tab.get "{\"tab_id\":$(quote "$(json_get "$flat" result.pane.tab_id)")}")" \
+        "$(request workspace.get "{\"workspace_id\":$(quote "$(json_get "$flat" result.pane.workspace_id)")}")")
+    flat=$(json_flat "${replies[0]}")
+    tab=$(json_get "$flat" result.tab.label)
+    number=$(json_get "$flat" result.tab.number)
+    session=$(json_get "$(json_flat "${replies[1]}")" result.workspace.label)
+
+    unmark name "$session"
+    ignore=$(option ignore)
+    [[ -n "$name" && " $ignore " != *" $name "* ]] || return 0
 
     # an external meeting belongs to no project, so it goes down as a session of its own
     case "$session" in
@@ -166,24 +330,15 @@ record_pane() {
             ;;
     esac
 
-    # work in Internal is whatever the window is named, wherever the pane is
-    if [[ "${name,,}" == internal ]]; then
-        context=$(label "$window" "$labels") || context=$window
-    else
-        context=$(label "$window" "$labels") || context=$(work "$path" "$trunk")
-    fi
+    context=$(named "$pane" "$tab" "$number" "$(option labels)") || context=$(work "$path" "$(option trunk)")
     append focus "$name" "$context"
 }
 
-# a popup on an ignored session is a client of its own, so closing it leaves another attached
-record_away() {
-    local ignore session
-    ignore=$(option ignore)
-    while read -r session; do
-        unmark session "$session"
-        [[ " $ignore " == *" $session "* ]] || return 0
-    done < <(tmux list-clients -F '#{client_session}')
-    append away "" ""
+# run by herdr's event hooks: whatever has focus now goes down, and a watcher
+# that isn't running, as after the plugin is first installed, is started
+on_event() {
+    watching || start_watch
+    record_pane
 }
 
 
@@ -298,21 +453,41 @@ roll() {
 #-------------------------------------------------------------------------------
 # meetings
 
-# A session in a meeting wears it in its name, <name> for a project meeting and
-# [name] for an external one, so the status line shows it and recording reads it.
+# A workspace in a meeting wears it in its name, <name> for a project meeting and
+# [name] for an external one, so the sidebar shows it and recording reads it.
 
-# <mark>: every session renamed into an external meeting, given [], or out of any meeting
+# every workspace as its id, a tab and its name, one a line
+workspaces() {
+    local flat i id name
+    flat=$(json_flat "$(api "$(request workspace.list)")")
+    for (( i = 0; ; i++ )); do
+        id=$(json_get "$flat" "result.workspaces.$i.workspace_id") || return 0
+        name=$(json_get "$flat" "result.workspaces.$i.label")
+        printf '%s\t%s\n' "$id" "$name"
+    done
+}
+
+# the workspace in focus, as its id, a tab and its name
+focused_workspace() {
+    local flat id
+    flat=$(json_flat "$(api "$(request pane.current)")")
+    id=$(json_get "$flat" result.pane.workspace_id) || return 1
+    flat=$(json_flat "$(api "$(request workspace.get "{\"workspace_id\":$(quote "$id")}")")")
+    printf '%s\t%s\n' "$id" "$(json_get "$flat" result.workspace.label)"
+}
+
+# <mark>: every workspace renamed into an external meeting, given [], or out of any meeting
 mark_sessions() {
     local id name bare
     while IFS=$'\t' read -r id name; do
         unmark bare "$name"
         [[ -n "$1" ]] && bare="[$bare]"
-        [[ "$bare" == "$name" ]] || tmux rename-session -t "$id" "$bare"
-    done < <(tmux list-sessions -F '#{session_id}	#{session_name}')
+        [[ "$bare" == "$name" ]] || rename_workspace "$id" "$bare"
+    done < <(workspaces)
 }
 
 external_meeting() {
-    tmux list-sessions -F '#{session_name}' | grep -q '^\[.*\]$'
+    workspaces | cut -f 2 | grep -q '^\[.*\]$'
 }
 
 # an external meeting keeps when it began, to ask once it ends what it was about
@@ -321,18 +496,15 @@ external_begins() {
     date +%s > "$LOGS/.external"
 }
 
-# <pane>: the external meeting has ended, so ask what it was about, once, however
-# many hooks see it end
+# the external meeting has ended, so ask what it was about, once, however many
+# hooks see it end
 external_ends() {
-    local held="$LOGS/.external.$$" since session client
+    local held="$LOGS/.external.$$" since
     mv "$LOGS/.external" "$held" 2> /dev/null || return 0
     since=$(< "$held")
     rm -f "$held"
-    session=$(tmux display-message -p -t "$1" '#{session_id}')
-    client=$(tmux list-clients -t "$session" -F '#{client_name}' | head -n 1)
-    [[ -n "$client" ]] || return 0
-    tmux display-popup -c "$client" -E -w 66 -h 9 -T ' telemetry ' -e "TELEMETRY_DIR=$LOGS" \
-        "$(printf '%q ' "$SELF" topic "$since")" &
+    attached || return 0
+    popup topic "TELEMETRY_SINCE=$since"
 }
 
 # <since>: runs in the popup. What the meeting was about goes down as its work in
@@ -346,32 +518,32 @@ topic() {
     return 0
 }
 
-# <pane>: a project meeting starts or ends in the pane's session; one starting
-# ends any other meeting, external or not
+# a project meeting starts or ends in the workspace in focus; one starting ends
+# any other meeting, external or not
 toggle_meeting() {
     local id name
-    IFS=$'\t' read -r id name < <(tmux display-message -p -t "$1" '#{session_id}	#{session_name}')
+    IFS=$'\t' read -r id name < <(focused_workspace)
     [[ -n "$id" ]] || return 0
     if [[ "$name" == "<"?*">" ]]; then
-        tmux rename-session -t "$id" "${name:1:-1}"
+        rename_workspace "$id" "${name:1:-1}"
     else
-        external_meeting && external_ends "$1"
+        external_meeting && external_ends
         mark_sessions ""
         unmark name "$name"
-        tmux rename-session -t "$id" "<$name>"
+        rename_workspace "$id" "<$name>"
     fi
-    record_pane "$1"
+    record_pane
 }
 
-# <pane>: an external meeting starts or ends for every session, ending any project meeting
+# an external meeting starts or ends for every workspace, ending any project meeting
 toggle_external() {
     if external_meeting; then
         mark_sessions ""
-        external_ends "$1"
-        record_pane "$1"
+        external_ends
+        record_pane
     else
         mark_sessions "[]"
-        record_pane "$1"
+        record_pane
         # after its first record, so the topic is dated within the meeting
         external_begins
     fi
@@ -396,13 +568,12 @@ on_break() {
     return 1
 }
 
-# <afk|lunch> <client>: the break belongs to no project, so it goes down without a session
+# <afk|lunch>: the break belongs to no project, so it goes down without a session
 start_break() {
     [[ "$1" == afk || "$1" == lunch ]] || return 0
     on_break && return 0
     append "$1" "" ""
-    tmux display-popup -c "$2" -B -E -x 0 -y 0 -w 100% -h 100% -e "TELEMETRY_DIR=$LOGS" \
-        "$(printf '%q ' "$SELF" overlay "$1" "$2")"
+    popup break "TELEMETRY_BREAK=$1"
 }
 
 # block letters, five rows each, for the words a break shows
@@ -435,7 +606,7 @@ draw_word() {
     done
 }
 
-# <afk|lunch> <client>: runs in the popup. Any key ends the break, and whatever is
+# <afk|lunch>: runs in the popup. Any key ends the break, and whatever is
 # in focus then goes down, so the break ends now rather than at the next prompt.
 overlay() {
     local key
@@ -446,7 +617,7 @@ overlay() {
     # a resize interrupts the wait, so it waits again
     until read -rsn1 key; do :; done
     rm -f "$LOGS/.break"
-    record_pane "$(tmux display-message -p -c "$2" '#{pane_id}')"
+    record_pane
 }
 
 
@@ -454,7 +625,7 @@ overlay() {
 # watching
 
 # <from> <to>: nothing ran between the two, as the machine was off or asleep, or
-# tmux wasn't running. A gap shorter than @telemetry-restart minutes is a restart,
+# herdr wasn't running. A gap shorter than the restart setting's minutes is a restart,
 # which goes down as AFK; a longer one ends the day where the records stopped.
 resume() {
     local from=$1 to=$2 restart
@@ -476,33 +647,76 @@ command_of() {
     fi
 }
 
-# One watcher at a time, and a reload of the config takes over from the one
-# running, so an updated plugin is the one keeping watch. Each look leaves the
-# time in .alive, so a look that comes far later than it should, after the
-# machine slept or the watcher was gone with tmux, knows where the gap began.
+# <pid>: whether it is a watcher; the pid may since have gone to some other process
+is_watcher() {
+    [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null && [[ "$(command_of "$1")" == *"$(basename "$SELF") watch"* ]]
+}
+
+watching() {
+    is_watcher "$(cat "$LOGS/.watcher" 2>/dev/null)"
+}
+
+# the watcher has a session of its own, so it outlives herdr long enough to say when it stopped
+start_watch() {
+    mkdir -p "$LOGS"
+    setsid "$SELF" watch > /dev/null 2>&1 < /dev/null &
+}
+
+# herdr runs this as it starts. The shell hook finds the plugin through its state
+# folder, which stays put wherever herdr installed the plugin.
+start() {
+    if [[ -n "$HERDR_PLUGIN_STATE_DIR" ]]; then
+        mkdir -p "$HERDR_PLUGIN_STATE_DIR"
+        ln -sfn "$(dirname "$(dirname "$SELF")")/telemetry.zsh" "$HERDR_PLUGIN_STATE_DIR/telemetry.zsh"
+    fi
+    start_watch
+}
+
+# <was> <now>: attaching logs whatever has focus, and detaching is away
+check_clients() {
+    [[ "$1" == "$2" ]] && return 0
+    case "$2" in
+        attached)
+            record_pane
+            ;;
+        detached)
+            [[ "$1" == attached ]] && append away "" ""
+            ;;
+    esac
+}
+
+# One watcher at a time, and a new one takes over from the one running, so an
+# updated plugin is the one keeping watch once herdr restarts. Each look leaves
+# the time in .alive, so a look that comes far later than it should, after the
+# machine slept or the watcher was gone with herdr, knows where the gap began.
 watch() {
-    local pidfile="$LOGS/.watcher" alive="$LOGS/.alive" last now old
+    local pidfile="$LOGS/.watcher" alive="$LOGS/.alive" last now old clients="" was
     mkdir -p "$LOGS"
     old=$(cat "$pidfile" 2>/dev/null)
-    # the pid may since have gone to some other process, so only a watcher is stopped
-    if [[ "$old" =~ ^[0-9]+$ && "$(command_of "$old")" == *"$(basename "$SELF") watch"* ]]; then
-        kill "$old" 2>/dev/null
-    fi
+    is_watcher "$old" && kill "$old" 2>/dev/null
     echo $$ > "$pidfile"
 
     last=$(cat "$alive" 2>/dev/null)
-    while tmux list-sessions > /dev/null 2>&1; do
+    while true; do
+        was=$clients
+        attached
+        case $? in
+            0) clients=attached ;;
+            1) clients=detached ;;
+            *) break ;;
+        esac
         now=$(date +%s)
-        if [[ -n "$last" ]] && (( now - last > 2 * TICK )); then
+        if [[ -n "$last" ]] && (( now - last > GAP )); then
             resume "$last" "$now"
         fi
         echo "$now" > "$alive"
         last=$now
-        check_quiet "$now"
+        check_clients "$was" "$clients"
+        check_quiet "$now" "$clients"
         sleep "$TICK"
     done
 
-    # tmux has gone, so the day ends here
+    # herdr has gone, so the day ends here
     append away "" ""
     date +%s > "$alive"
     rm -f "$pidfile"
@@ -512,46 +726,56 @@ watch() {
 #-------------------------------------------------------------------------------
 # quiet spells
 
-# the latest keypress from any client not on an ignored session, then the client,
-# its session and the window it has in focus
-latest_keypress() {
-    local ignore name session bare activity window best=0 who=""
-    ignore=$(option ignore)
-    while IFS=$'\t' read -r name session activity window; do
-        unmark bare "$session"
-        [[ " $ignore " == *" $bare "* ]] && continue
-        if (( activity > best )); then
-            best=$activity
-            who="$name"$'\t'"$session"$'\t'"$window"
-        fi
-    done < <(tmux list-clients -F '#{client_name}	#{client_session}	#{client_activity}	#{window_name}')
-    [[ -n "$who" ]] && printf '%s\t%s\n' "$best" "$who"
-}
+# No hook hears a key pressed, so the screen stands in for one: focus moving, or
+# the pane in focus showing something new, means someone is there, unless an
+# agent working in it is what changed it.
+ACTIVITY=""
+SEEN=""
 
-# <now>: after @telemetry-idle minutes without a key pressed, 5 unless set, ask
-# whether anyone is there, once for each quiet spell. A break already says nobody
-# is, and a meeting says where the time is going, so there is nothing to ask.
+# <now> <clients>: after the idle setting's minutes with nothing happening, 5
+# unless set, ask whether anyone is there, once for each quiet spell. A break
+# already says nobody is, and a meeting says where the time is going, so there
+# is nothing to ask, and either ending starts the count again.
 check_quiet() {
-    local now=$1 after activity client session idle
-    on_break && return 0
+    local now=$1 after flat pane status workspace replies seen session bare idle
+    if [[ "$2" != attached ]] || on_break; then
+        ACTIVITY=$now
+        return 0
+    fi
+    flat=$(json_flat "$(api "$(request pane.current)")")
+    pane=$(json_get "$flat" result.pane.pane_id) || return 0
+    status=$(json_get "$flat" result.pane.agent_status)
+    workspace=$(json_get "$flat" result.pane.workspace_id)
+    mapfile -t replies < <(api \
+        "$(request pane.read "{\"pane_id\":$(quote "$pane"),\"source\":\"visible\"}")" \
+        "$(request workspace.get "{\"workspace_id\":$(quote "$workspace")}")")
+    seen="$pane"$'\n'"${replies[0]}"
+    if [[ -z "$ACTIVITY" ]] || [[ "$seen" != "$SEEN" && ( "$status" != working || "$pane" != "${SEEN%%$'\n'*}" ) ]]; then
+        ACTIVITY=$now
+    fi
+    SEEN=$seen
+
+    session=$(json_get "$(json_flat "${replies[1]}")" result.workspace.label)
+    unmark bare "$session"
+    if [[ " $(option ignore) " == *" $bare "* || "$session" == "<"?*">" || "$session" == "["?*"]" ]]; then
+        ACTIVITY=$now
+        return 0
+    fi
     idle=$(option idle)
     after=${TELEMETRY_IDLE_AFTER:-$(( ${idle:-5} * 60 ))}
-    IFS=$'\t' read -r activity client session _ < <(latest_keypress) || return 0
-    [[ "$session" == "<"?*">" || "$session" == "["?*"]" ]] && return 0
-    (( now - activity >= after )) || return 0
-    [[ "$(cat "$LOGS/.asked" 2>/dev/null)" == "$activity" ]] && return 0
-    echo "$activity" > "$LOGS/.asked"
+    (( now - ACTIVITY >= after )) || return 0
+    [[ "$(cat "$LOGS/.asked" 2>/dev/null)" == "$ACTIVITY" ]] && return 0
+    echo "$ACTIVITY" > "$LOGS/.asked"
 
-    tmux display-popup -c "$client" -E -w 66 -h 11 -T ' telemetry ' -e "TELEMETRY_DIR=$LOGS" \
-        "$(printf '%q ' "$SELF" ask "$activity" "$session" "$client")" &
+    popup ask "TELEMETRY_SINCE=$ACTIVITY" "TELEMETRY_SESSION=$session"
 }
 
-# <since> <session> <client>: runs in the popup. No answer in two minutes, or no,
-# leaves the time since the last key as UNATTENDED; once someone is back, they
-# can say where they were.
+# <since> <session>: runs in the popup. No answer in two minutes, or no, leaves
+# the time since anything last happened as UNATTENDED; once someone is back,
+# they can say where they were.
 ask() {
-    local since=$1 session=$2 client=$3 key where about
-    printf '\n  Still there? Nothing typed since %s.\n\n' "$(clock "$since")"
+    local since=$1 session=$2 key where about
+    printf '\n  Still there? Nothing has happened since %s.\n\n' "$(clock "$since")"
     printf '  [y] yes, carry on        [n] no, stepping away\n\n'
     printf '  No answer in two minutes counts as away.\n'
     if read -rsn1 -t 120 key && [[ "${key,,}" != n ]]; then
@@ -582,7 +806,7 @@ ask() {
     answer "$since" "$session" "$where"
 
     # the break ends now, rather than at the next prompt
-    record_pane "$(tmux display-message -p -c "$client" '#{pane_id}')"
+    record_pane
 }
 
 # <since>: the session and work last in focus before a moment, as the records
@@ -658,8 +882,12 @@ case "$ACTION" in
         record_pane "$1"
         ;;
 
-    away)
-        record_away
+    event)
+        on_event
+        ;;
+
+    start)
+        start
         ;;
 
     watch)
@@ -671,7 +899,7 @@ case "$ACTION" in
         ;;
 
     ask)
-        ask "$1" "$2" "$3"
+        ask "${1:-$TELEMETRY_SINCE}" "${2:-$TELEMETRY_SESSION}"
         ;;
 
     answer)
@@ -679,15 +907,15 @@ case "$ACTION" in
         ;;
 
     meeting)
-        toggle_meeting "$1"
+        toggle_meeting
         ;;
 
     external)
-        toggle_external "$1"
+        toggle_external
         ;;
 
     topic)
-        topic "$1"
+        topic "${1:-$TELEMETRY_SINCE}"
         ;;
 
     roll)
@@ -695,11 +923,11 @@ case "$ACTION" in
         ;;
 
     break)
-        start_break "$1" "$2"
+        start_break "$1"
         ;;
 
     overlay)
-        overlay "$1" "$2"
+        overlay "${1:-$TELEMETRY_BREAK}"
         ;;
 
     ""|--help|-h|help)
